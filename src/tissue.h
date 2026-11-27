@@ -67,6 +67,9 @@ class CardiacTissue : public BasicTissue<APM,CVM>
         void ScheduleActivation(const vector<size_t> & nodes, float activation_time, int beat);
         void ExternalActivation(const vector<size_t> & nodes, float activation_time, int beat_n);
         
+        SystemEventType Advance(float end_time, int debug = 0);
+        void ExecuteScheduledActivation(float activation_time);
+
         void Run(float end_time, std::function<void(float)> output_callback = nullptr, int debug = 0);
 
         void ResetVariations() { apd_variation = 0.0; cv_variation = 0.0; }
@@ -80,7 +83,7 @@ class CardiacTissue : public BasicTissue<APM,CVM>
         friend class FIMEikonalPropagation<APM, CVM>;
 
         std::vector<Stimuli> external_activations;
-        void ExecuteScheduledActivation(float activation_time);
+        // void ExecuteScheduledActivation(float activation_time);
 
         void OnInitComplete() override;
 
@@ -364,8 +367,56 @@ void CardiacTissue<APM, CVM>::ExecuteScheduledActivation(float activation_time) 
 // }
 
 template <typename APM, typename CVM>
+SystemEventType CardiacTissue<APM, CVM>::Advance(float end_time, int debug) {
+
+    if (end_time < this->tissue_time) {
+        throw std::runtime_error("Advance: end_time is in the past.");
+    }
+
+    auto& scheduler = this->system_event_scheduler;
+
+    // No system event up to end_time.
+    if (scheduler.IsEmpty() || scheduler.GetFirst().event_time > end_time) {
+        propagation_solver->AdvanceUntil(*this, end_time, true);
+        this->tissue_time = end_time;
+        return SystemEventType::NO_EVENT;
+    }
+
+    const SystemEvent ev = scheduler.GetFirst();
+    const float t = ev.event_time;
+    const SystemEventType event_type = ev.type;
+
+    if (t < this->tissue_time) {
+        throw std::runtime_error("System event is in the past.");
+    }
+
+    LOG::Info(debug > 0, "System event at t=", t, " type=", int(event_type), " priority=", ev.priority);
+
+    // 1. Process cellular events strictly prior to t.
+    propagation_solver->AdvanceUntil(*this, t, false);
+    this->tissue_time = t;
+
+    // 2. If priority != 0, process cellular events at t as well.
+    if (ev.priority != 0) {
+        propagation_solver->AdvanceUntil(*this, t, true);
+        this->tissue_time = t;
+    }
+
+    // 3. Remove this system event and reschedule if periodic.
+    scheduler.ExtractFirst();
+
+    const float period = this->timer.at(int(event_type));
+    if (period > 0.0f) {
+        const int priority = (event_type == SystemEventType::EXT_ACTIVATION) ? 0 : 1;
+        scheduler.Insert(t + period, event_type, priority);
+    }
+
+    return event_type;
+}
+
+template <typename APM, typename CVM>
 void CardiacTissue<APM, CVM>::Run(float end_time, std::function<void(float)> output_callback, int debug) {
-    
+
     if (end_time < this->tissue_time) {
         throw std::runtime_error("Run: end_time is in the past.");
     }
@@ -374,63 +425,91 @@ void CardiacTissue<APM, CVM>::Run(float end_time, std::function<void(float)> out
     if (this->tissue_time >= end_time)
         return;
 
-    auto& scheduler = this->system_event_scheduler;
-
     while (true) {
+        SystemEventType event_type = this->Advance(end_time, debug);
 
-        // No system event up to end_time.
-        if (scheduler.IsEmpty() || scheduler.GetFirst().event_time > end_time) {
-
-            propagation_solver->AdvanceUntil(*this, end_time, true);
-
-            this->tissue_time = end_time;
+        if (event_type == SystemEventType::NO_EVENT)
             break;
-        }
-
-        // Consider only the next system event.
-        const SystemEvent ev = scheduler.GetFirst();
-        const float t = ev.event_time;
-        const SystemEventType event_type = ev.type;
-
-        if (t < this->tissue_time) {
-            throw std::runtime_error("System event is in the past.");
-        }
-
-        LOG::Info( debug > 0, "System event at t=", t, " type=", int(event_type), " priority=", ev.priority);
-
-        // 1. Process cellular events strictly prior to t.
-        propagation_solver->AdvanceUntil(*this, t, false);
-
-        this->tissue_time = t;
-
-        // 2. If the system event priority is not 0,
-        // process cellular events at t first as well.
-        if (ev.priority != 0) {
-            propagation_solver->AdvanceUntil(*this, t, true);
-            this->tissue_time = t;
-        }
-
-        // 3. Remove and process only this system event.
-        scheduler.ExtractFirst();
 
         if (event_type == SystemEventType::EXT_ACTIVATION) {
-            ExecuteScheduledActivation(t);
+            this->ExecuteScheduledActivation(this->tissue_time);
         }
         else if (event_type == SystemEventType::FILE_WRITE) {
             if (output_callback) {
-                output_callback(t);
+                output_callback(this->tissue_time);
             }
-        }
-
-        // 4. Reschedule the periodic event, preserving the old rule.
-        const float period = this->timer.at(int(event_type));
-
-        if (period > 0.0f) {
-            const int priority = (event_type == SystemEventType::EXT_ACTIVATION) ? 0 : 1;
-            scheduler.Insert(t + period, event_type, priority);
         }
     }
 }
+
+// template <typename APM, typename CVM>
+// void CardiacTissue<APM, CVM>::Run(float end_time, std::function<void(float)> output_callback, int debug) {
+    
+//     if (end_time < this->tissue_time) {
+//         throw std::runtime_error("Run: end_time is in the past.");
+//     }
+
+//     // Do not process events if we are already at the end time.
+//     if (this->tissue_time >= end_time)
+//         return;
+
+//     auto& scheduler = this->system_event_scheduler;
+
+//     while (true) {
+
+//         // No system event up to end_time.
+//         if (scheduler.IsEmpty() || scheduler.GetFirst().event_time > end_time) {
+
+//             propagation_solver->AdvanceUntil(*this, end_time, true);
+
+//             this->tissue_time = end_time;
+//             break;
+//         }
+
+//         // Consider only the next system event.
+//         const SystemEvent ev = scheduler.GetFirst();
+//         const float t = ev.event_time;
+//         const SystemEventType event_type = ev.type;
+
+//         if (t < this->tissue_time) {
+//             throw std::runtime_error("System event is in the past.");
+//         }
+
+//         LOG::Info( debug > 0, "System event at t=", t, " type=", int(event_type), " priority=", ev.priority);
+
+//         // 1. Process cellular events strictly prior to t.
+//         propagation_solver->AdvanceUntil(*this, t, false);
+
+//         this->tissue_time = t;
+
+//         // 2. If the system event priority is not 0,
+//         // process cellular events at t first as well.
+//         if (ev.priority != 0) {
+//             propagation_solver->AdvanceUntil(*this, t, true);
+//             this->tissue_time = t;
+//         }
+
+//         // 3. Remove and process only this system event.
+//         scheduler.ExtractFirst();
+
+//         if (event_type == SystemEventType::EXT_ACTIVATION) {
+//             ExecuteScheduledActivation(t);
+//         }
+//         else if (event_type == SystemEventType::FILE_WRITE) {
+//             if (output_callback) {
+//                 output_callback(t);
+//             }
+//         }
+
+//         // 4. Reschedule the periodic event, preserving the old rule.
+//         const float period = this->timer.at(int(event_type));
+
+//         if (period > 0.0f) {
+//             const int priority = (event_type == SystemEventType::EXT_ACTIVATION) ? 0 : 1;
+//             scheduler.Insert(t + period, event_type, priority);
+//         }
+//     }
+// }
 
 // /**
 //  * Update the tissue simulation processing an event.

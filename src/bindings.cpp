@@ -131,6 +131,12 @@ PYBIND11_MODULE(MODULE_NAME, m) {
           .def("ScheduleActivation", &CardiacTissue<T_AP, T_CV>::ScheduleActivation, py::arg("nodes"), py::arg("activation_time"), py::arg("beat"))
           .def("SaveActivationTimesACM", &CardiacTissue<T_AP, T_CV>::SaveActivationTimesACM,
                     py::arg("output_dir"), py::arg("prefix") = "Activation_Times",
-                    "Grava o histórico de tempos de ativação e duração dos PAs no formato .acm do MonoAlg3D");
+                    "Grava o histórico de tempos de ativação e duração dos PAs no formato .acm do MonoAlg3D")
+          .def("Advance", &CardiacTissue<T_AP, T_CV>::Advance,
+               py::arg("end_time"), py::arg("debug") = 0,
+               "Advance the simulation to the next system event (or end_time) and return its SystemEventType.")
+          .def("ExecuteScheduledActivation", &CardiacTissue<T_AP, T_CV>::ExecuteScheduledActivation,
+               py::arg("activation_time"),
+               "Execute scheduled external activations at activation_time.");
 }
 

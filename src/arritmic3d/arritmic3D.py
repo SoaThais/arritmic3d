@@ -101,8 +101,31 @@ def create_tissue(grid, params, solver_type=None):
 
     return tissue
 
+def run_python(tissue, end_time, output_callback=None, debug_level=0):
 
-def run_simulation(case_dir, cfg, debug_level=0, solver_type=None):
+    """
+    Run the simulation main loop on the Python side using tissue.Advance().
+    Alternative to tissue.Run() for step-by-step execution and debugging.
+    """
+    if end_time < tissue.GetTime():
+        raise RuntimeError("run_python: end_time is in the past.")
+
+    if tissue.GetTime() >= end_time:
+        return
+
+    while True:
+        tick = tissue.Advance(end_time, debug_level)
+        current_time = tissue.GetTime()
+
+        if tick == arritmic3d.SystemEventType.NO_EVENT:
+            break
+        elif tick == arritmic3d.SystemEventType.EXT_ACTIVATION:
+            tissue.ExecuteScheduledActivation(current_time)
+        elif tick == arritmic3d.SystemEventType.FILE_WRITE:
+            if output_callback is not None:
+                output_callback(current_time)
+
+def run_simulation(case_dir, cfg, debug_level=0, solver_type=None, use_python_loop=False):
 
     # Sensors output directory
     sensors_dir = os.path.join(case_dir, "sensors")
@@ -174,9 +197,14 @@ def run_simulation(case_dir, cfg, debug_level=0, solver_type=None):
 
     start = time.perf_counter()
 
-    # Run the entire simulation with one Python call.
-    # The event loop is now inside C++.
-    tissue.Run(cfg['SIMULATION_DURATION'], write_output, debug_level)
+    # # Run the entire simulation with one Python call.
+    # # The event loop is now inside C++.
+    # tissue.Run(cfg['SIMULATION_DURATION'], write_output, debug_level)
+
+    if use_python_loop:
+        run_python(tissue, cfg['SIMULATION_DURATION'], write_output, debug_level)
+    else:
+        tissue.Run(cfg['SIMULATION_DURATION'], write_output, debug_level)
 
     end = time.perf_counter()
 
@@ -304,6 +332,12 @@ Examples:
         choices=["legacy", "fim_eikonal"],
         default="legacy",
         help="Propagation solver: legacy heap, FIM eikonal."
+    )
+
+    parser.add_argument(
+        "--python-loop",
+        action="store_true",
+        help="Run the main simulation loop in Python using tissue.Advance() instead of C++ tissue.Run()."
     )
 
     return parser
@@ -487,7 +521,7 @@ def generate_slab_to_output(case_dir, slab_args):
     return slab_path
 
 
-def run_arritmic3D(case_dir, config : dict = {}, save_run_config=True, debug_level = 0, solver_type=None):
+def run_arritmic3D(case_dir, config : dict = {}, save_run_config=True, debug_level = 0, solver_type=None, use_python_loop=False):
     """
     Run the Arritmic3D simulation in the given case directory with the provided configuration dict
 
@@ -538,10 +572,10 @@ def run_arritmic3D(case_dir, config : dict = {}, save_run_config=True, debug_lev
     os.makedirs(sensors_dir, exist_ok=True)
 
     # Run simulation with runtime config (absolute paths)
-    run_simulation(case_dir, config, debug_level, solver_type)
+    run_simulation(case_dir, config, debug_level, solver_type, use_python_loop)
     print("Simulation finished", flush=True)
 
-def run_test_case(output_dir, solver_type=None):
+def run_test_case(output_dir, solver_type=None, use_python_loop=False):
     """
     Generate and run a built-in S1-S2 test case in the given output directory.
     Uses build_slab and the standard config/output logic.
@@ -581,7 +615,7 @@ def run_test_case(output_dir, solver_type=None):
     ]
 
     # Use the standard config/output logic (with path conversion)
-    run_arritmic3D(output_dir, config, save_run_config=True, solver_type=solver_type)
+    run_arritmic3D(output_dir, config, save_run_config=True, solver_type=solver_type, use_python_loop=use_python_loop)
     print("Test case finished", flush=True)
 
 def main():
@@ -597,7 +631,7 @@ def main():
 
     # Handle --test option
     if args.test:
-        run_test_case(args.case_dir, solver_type=solver_map[args.solver])
+        run_test_case(args.case_dir, solver_type=solver_map[args.solver], use_python_loop=args.python_loop)
         return
 
     # With --slab, do not allow --input-file (slab provides the VTK). Allow --config-file as base cfg.
@@ -622,7 +656,7 @@ def main():
         cfg["VTK_INPUT_FILE"] = slab_vtk
 
     # Execute the simulation with the prepared configuration
-    run_arritmic3D(args.case_dir, config = cfg, save_run_config = args.output_run_config, solver_type=solver_map[args.solver])
+    run_arritmic3D(args.case_dir, config = cfg, save_run_config = args.output_run_config, solver_type=solver_map[args.solver], use_python_loop=args.python_loop)
 
 if __name__ == "__main__":
     main()

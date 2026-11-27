@@ -167,9 +167,9 @@ def run (case_dir, solver_type, fiber, s2_time):
         "ELECTROTONIC_EFFECT": 0.0,
         "CV_MEMORY_COEFF": 0.0,
         "APD_MEMORY_COEFF": 0.0,
-        "SIMULATION_DURATION": 2000,
+        "SIMULATION_DURATION": 1000,
         "VTK_OUTPUT_PERIOD": 20,
-        "VTK_OUTPUT_INITIAL_TIME": 320,
+        "VTK_OUTPUT_INITIAL_TIME": float(s2_time) - 1.110107,
         "COND_VELOC_TRANSVERSAL_REDUCTION": 0.268355,
 
         "PROTOCOL": [
@@ -274,7 +274,7 @@ for angle in angles:
         df = pd.DataFrame(results)
 
         df.to_csv(
-            "vulnerable_window_FIM.csv",
+            "vulnerable_window_FIM_.csv",
             index=False
         )
 
@@ -317,6 +317,6 @@ print(df[
 ])
 
 df.to_csv(
-    "vulnerable_window_FIM.csv",
+    "vulnerable_window_FIM_.csv",
     index=False
 )
