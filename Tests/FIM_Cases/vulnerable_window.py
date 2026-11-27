@@ -66,9 +66,6 @@ def analyze_acm (file_path, expected_stims = 2):
 
                 soma_bloqueio += 1
 
-    if total == 0:
-        raise ValueError("Nenhuma célula saudável encontrada no ACM.")
-
     # Porcentagens
     taxa_normal = soma_normal * 100 / total
     taxa_bloqueio = soma_bloqueio * 100 / total
@@ -94,22 +91,22 @@ def analyze_acm (file_path, expected_stims = 2):
 
     # Classificação
     if taxa_espiral >= 10:
-        classification = "Espiral"
+        classification = "Spiral"
 
     elif taxa_bloqueio > 50:
-        classification = "Bloqueio"
+        classification = "Block"
 
     else:
-        classification = "Propagacao_Normal"
+        classification = "Normal_Propagation"
 
     return {
         "total_cells": total,
         "normal_cells": soma_normal,
         "block_cells": soma_bloqueio,
         "spiral_cells": soma_espiral,
-        "taxa_normal": taxa_normal,
-        "taxa_bloqueio": taxa_bloqueio,
-        "taxa_espiral": taxa_espiral,
+        "normal_rate": taxa_normal,
+        "block_rate": taxa_bloqueio,
+        "spiral_rate": taxa_espiral,
         "classification": classification,
         "mean_stim": mean_stim,
         "min_stim": min_stim,
@@ -169,7 +166,8 @@ def run (case_dir, solver_type, fiber, s2_time):
         "APD_MEMORY_COEFF": 0.0,
         "SIMULATION_DURATION": 1000,
         "VTK_OUTPUT_PERIOD": 20,
-        "VTK_OUTPUT_INITIAL_TIME": float(s2_time) - 1.110107,
+        # "VTK_OUTPUT_INITIAL_TIME": float(s2_time) - 1.110107,
+        "VTK_OUTPUT_INITIAL_TIME": 100000,
         "COND_VELOC_TRANSVERSAL_REDUCTION": 0.268355,
 
         "PROTOCOL": [
@@ -215,10 +213,10 @@ def run (case_dir, solver_type, fiber, s2_time):
     metrics["execution_time_min"] = (end_time - start_time) / 60
 
     print(
-        f"Resultado: {metrics['classification']}\n"
-        f"Espiral: {metrics['taxa_espiral']:.2f}%\n"
-        f"Bloqueio: {metrics['taxa_bloqueio']:.2f}%\n"
-        f"Normal: {metrics['taxa_normal']:.2f}%"
+        f"Result: {metrics['classification']}\n"
+        f"Spiral: {metrics['spiral_rate']:.2f}%\n"
+        f"Block: {metrics['block_rate']:.2f}%\n"
+        f"Normal: {metrics['normal_rate']:.2f}%"
     )
 
     return metrics
@@ -228,35 +226,27 @@ def run (case_dir, solver_type, fiber, s2_time):
 # 3. VARREDURA S1-S2
 # ============================================================
 
-angles = [0]
+solvers = ['HEAP', 'FIM']
 
 S1_TIME = 1.110107
+fiber   = ('[1.0, 1.0, 0.0]')
 
-# s2_times = np.arange(200, 500, 10)
-s2_times = [320]
+s2_times = np.arange(200, 500, 10)
 
-results = []
+for solver in solvers:
 
-for angle in angles:
+    results = []
 
-    angle_rad = np.deg2rad(angle)
-
-    fiber = (
-        f'[{np.cos(angle_rad):.6f}, '
-        f'{np.sin(angle_rad):.6f}, 0.0]'
-    )
+    if solver == 'HEAP':
+        solver_type = a3d.PropagationSolverType.LEGACY_HEAP
+    else:
+        solver_type = a3d.PropagationSolverType.FIM_EIKONAL
 
     for s2 in s2_times:
 
-        case_dir = f"Tests/FIM/S1S2/{angle}/{s2}/"
+        case_dir = f"Tests/{solver}/S1S2/{s2}/"
 
         s2 += S1_TIME
-
-        solver_type = a3d.PropagationSolverType.FIM_EIKONAL
-
-        # case_dir = f"Tests/HEAP/S1S2/{angle}/{s2}/"
-
-        # solver_type = a3d.PropagationSolverType.LEGACY_HEAP
 
         metrics = run(
             case_dir,
@@ -265,7 +255,6 @@ for angle in angles:
             s2
         )
 
-        metrics["angle"] = angle
         metrics["S1_S2"] = s2 - S1_TIME
 
         results.append(metrics)
@@ -274,49 +263,45 @@ for angle in angles:
         df = pd.DataFrame(results)
 
         df.to_csv(
-            "vulnerable_window_FIM_.csv",
+            f"vulnerable_window_{solver}.csv",
             index=False
         )
 
 
-# ============================================================
-# 4. RESUMO DA JANELA DE VULNERABILIDADE
-# ============================================================
+    # ============================================================
+    # 4. RESUMO DA JANELA DE VULNERABILIDADE
+    # ============================================================
 
-df = pd.DataFrame(results)
+    df = pd.DataFrame(results)
 
-df_espiral = df[
-    df["classification"] == "Espiral"
-]
+    df_espiral = df[
+        df["classification"] == "Espiral"
+    ]
 
-print("\n======================================")
-print("       JANELA DE VULNERABILIDADE")
-print("======================================")
+    print("\n======================================")
+    print("       JANELA DE VULNERABILIDADE")
+    print("======================================")
 
-if not df_espiral.empty:
+    if not df_espiral.empty:
 
-    s2_min = df_espiral["S2"].min()
-    s2_max = df_espiral["S2"].max()
+        s2_min = df_espiral["S2"].min()
+        s2_max = df_espiral["S2"].max()
 
-    print(f"S2 mínimo: {s2_min} ms")
-    print(f"S2 máximo: {s2_max} ms")
+        print(f"Min S2: {s2_min} ms")
+        print(f"Max S2: {s2_max} ms")
 
-    print(
-        f"Janela de vulnerabilidade: "
-        f"{s2_min} - {s2_max} ms"
+        print(
+            f"Vulnerable Window: "
+            f"{s2_min} - {s2_max} ms"
+        )
+
+    print("Results:")
+    print(df[
+        ["S2", "S1_S2", "classification",
+        "spiral_rate", "block_rate", "normal_rate"]
+    ])
+
+    df.to_csv(
+        f"vulnerable_window_{solver}.csv",
+        index=False
     )
-
-else:
-
-    print("Nenhuma reentrada encontrada.")
-
-print("\nResultados:")
-print(df[
-    ["S2", "S1_S2", "classification",
-     "taxa_espiral", "taxa_bloqueio", "taxa_normal"]
-])
-
-df.to_csv(
-    "vulnerable_window_FIM_.csv",
-    index=False
-)
