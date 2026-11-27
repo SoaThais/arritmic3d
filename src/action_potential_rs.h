@@ -139,30 +139,32 @@ public:
         return true;
     };
 
-    bool ForceActivate(float new_ta)
+    bool ExtendAPD(float stim_time)
     {
-        float raw_di = new_ta - (this->ta + this->apd);
-        float eval_di = std::max(0.0f, raw_di);
+        float prev_rt = this->ta + this->apd;
+        float raw_di  = stim_time - prev_rt;
+        float eval_di = raw_di;
 
-        float new_apd = restitution_model->getValue(this->apd, eval_di);
-        if (restitution_model->is_novalue(new_apd))
+        float extra_apd = restitution_model->getValue(this->apd, eval_di);
+        if (restitution_model->is_novalue(extra_apd))
         {
-            // Se eval_di = 0 ainda cair fora do domínio da superfície 2D,
-            // usa o equilíbrio ou mantém o APD atual para não descartar o estímulo
-            new_apd = this->apd;
+            extra_apd = this->apd;
         }
         else
         {
-            new_apd *= this->parameters->correction_factor_apd;
-            new_apd = this->parameters->apd_memory_coeff * this->apd + (1.0f - this->parameters->apd_memory_coeff) * new_apd;
+            extra_apd *= this->parameters->correction_factor_apd;
+            extra_apd = this->parameters->apd_memory_coeff * this->apd
+                    + (1.0f - this->parameters->apd_memory_coeff) * extra_apd;
         }
 
-        this->last_di = raw_di;
+        float new_rt  = std::max(prev_rt, stim_time + extra_apd);
+        float new_apd = new_rt - this->ta;
+
         this->delta_apd = std::fabs(new_apd - this->apd);
-        this->apd = new_apd;
-        this->ta = new_ta;
+        this->apd       = new_apd;
+        // não altera this->ta
         return true;
-    };
+    }
 
     /**
      * @brief Simple polynomial approximation of a Ventricular Cardiomyocyte Action Potential.

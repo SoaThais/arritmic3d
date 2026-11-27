@@ -321,8 +321,8 @@ double FIMEikonalPropagation<APM, CVM>::Objective(Node& node, double lambda, dou
         // printf("T0 %f d %f v %f AT %f RT %f DI %f\n", T0, d, v, AT, rt_old, DI);
 
         // O Bloqueio de Impacto original (mantém-se)
-        if (DI < static_cast<double>(params.di_threshold) || !CanActivateAt(node, AT))
-            return INF;
+        // if (DI < static_cast<double>(params.di_threshold) || !CanActivateAt(node, AT))
+        //     return INF;
 
         if (std::fabs(AT - old_AT) < params.fixed_point_tol)
             break; // Convergiu! A onda lateral pode avançar em câmara lenta.
@@ -643,6 +643,62 @@ float FIMEikonalPropagation<APM, CVM>::MinListTime() const {
 //     }
 // }
 
+// template <typename APM, typename CVM>
+// void FIMEikonalPropagation<APM, CVM>::Stimulate(Tissue& tissue, std::size_t node_index, float activation_time, int beat) {
+
+//     if (node_index >= tissue.tissue_nodes.size())
+//         throw std::out_of_range("FIMEikonalPropagation::Stimulate: invalid node index.");
+
+//     Node& node = tissue.tissue_nodes[node_index];
+//     auto& s    = states_[node_index];
+
+//     // if (node.id == 60621) {
+//     //     printf("AT %f Last AT Tent %f Last AT %f\n", activation_time, s.at, node.apd_model.getActivationTime());
+//     // }
+
+//     if (node.type == CELL_TYPE_VOID)
+//         return;
+
+//     // if (node.GetState(activation_time) != Node::CellActivationState::INACTIVE)
+//     //     return;
+
+//     if (!(activation_time < s.at))
+//         return;
+
+//     // ALTERAÇÃO PARA ESTÍMULO EXTERNO:
+//     // Não usa CanActivateAt aqui para não barrar por di_threshold.
+//     // Permite que o estímulo ative o nó localmente se não for obsoleto,
+//     // não estiver ativo e o modelo APD aceitar.
+//     if (activation_time < node.apd_model.getActivationTime())
+//         return;
+
+//     // if (node.apd_model.IsActive(activation_time))
+//     //     return;
+
+//     // APM probe = node.apd_model;
+//     // if (!probe.Activate(activation_time))
+//     //     return;
+
+//     // if (node.id == 60621) {
+//     //     printf("No marcado para ativacao\n");
+//     // }
+
+//     // O AT do estímulo é fixo e o nó é marcado para ativação
+//     s.at     = activation_time;
+//     s.beat   = beat;
+//     s.status = Status::REST;
+//     s.external = true;
+
+//     MarkPending(node_index);
+
+//     if (!s.seed_pending) {
+//         s.seed_pending = true;
+//         seeds_.push_back(node_index);
+//     }
+
+//     node.received_potential = 1.0;
+// }
+
 template <typename APM, typename CVM>
 void FIMEikonalPropagation<APM, CVM>::Stimulate(Tissue& tissue, std::size_t node_index, float activation_time, int beat) {
 
@@ -652,41 +708,37 @@ void FIMEikonalPropagation<APM, CVM>::Stimulate(Tissue& tissue, std::size_t node
     Node& node = tissue.tissue_nodes[node_index];
     auto& s    = states_[node_index];
 
-    // if (node.id == 60621) {
-    //     printf("AT %f Last AT Tent %f Last AT %f\n", activation_time, s.at, node.apd_model.getActivationTime());
-    // }
-
     if (node.type == CELL_TYPE_VOID)
         return;
-
-    // if (node.GetState(activation_time) != Node::CellActivationState::INACTIVE)
-    //     return;
 
     if (!(activation_time < s.at))
         return;
 
-    // ALTERAÇÃO PARA ESTÍMULO EXTERNO:
-    // Não usa CanActivateAt aqui para não barrar por di_threshold.
-    // Permite que o estímulo ative o nó localmente se não for obsoleto,
-    // não estiver ativo e o modelo APD aceitar.
     if (activation_time < node.apd_model.getActivationTime())
         return;
 
-    // if (node.apd_model.IsActive(activation_time))
-    //     return;
+    // Se o nó NÃO pode ser ativado (refratário ou DI < di_threshold):
+    // prolonga a ativação anterior e NÃO seta s.at (assim BestCandidate ignora este nó como fonte).
+    if (!CanActivateAt(node, activation_time)) {
 
-    // APM probe = node.apd_model;
-    // if (!probe.Activate(activation_time))
-    //     return;
+        node.apd_model.ExtendAPD(activation_time);
 
-    // if (node.id == 60621) {
-    //     printf("No marcado para ativacao\n");
-    // }
+        const float new_apd = node.apd_model.getAPD();
+        const float new_rt  = node.apd_model.getActivationTime() + new_apd;
 
-    // O AT do estímulo é fixo e o nó é marcado para ativação
-    s.at     = activation_time;
-    s.beat   = beat;
-    s.status = Status::REST;
+        node.recovery_time = new_rt;
+        if (!node.apd_history.empty())
+            node.apd_history.back() = new_apd;
+
+        tissue.apd_variation += node.apd_model.getDeltaAPD();
+        recovery_heap_.emplace(new_rt, node_index);
+        return;
+    }
+
+    // Caso contrário, ativação externa normal:
+    s.at       = activation_time;
+    s.beat     = beat;
+    s.status   = Status::REST;
     s.external = true;
 
     MarkPending(node_index);
@@ -955,7 +1007,6 @@ void FIMEikonalPropagation<APM, CVM>::CommitNode(Tissue& tissue, std::size_t idx
 
     const float at   = s.at;
     const int   beat = s.beat;
-    const bool  is_external = s.external;
 
     s.at           = MAX_TIME;
     s.beat         = -1;
@@ -970,32 +1021,7 @@ void FIMEikonalPropagation<APM, CVM>::CommitNode(Tissue& tissue, std::size_t idx
 
     node.received_potential = 1.0;
 
-    // if (node.id == 60621) {
-    //     printf("Tentando ativar no\n");
-    // }
-
-    // Se for estímulo externo e Activate() retornar falso devido a DI mínimo na curva de APD,
-    // ainda assim atualizamos o recovery_time para a célula registrar o potencial
     if (node.Activate(at, beat, &tissue)) {
-
-        // if (node.id == 60621) {
-        //     printf("No ativado\n");
-        // }
-
-        tissue.apd_variation += node.apd_model.getDeltaAPD();
-        recovery_heap_.emplace(node.recovery_time, idx);
-    } 
-    else if (is_external) {
-        // Força o cálculo do APD pela curva/superfície ignorando a restrição de célula ativa
-        node.apd_model.ForceActivate(at);
-        
-        node.local_activation_time = at;
-        node.beat                  = beat;
-        node.blocked               = false;
-        node.recovery_time         = at + node.apd_model.getAPD();
-        node.at_history.push_back(at);
-        node.apd_history.push_back(node.apd_model.getAPD());
-
         tissue.apd_variation += node.apd_model.getDeltaAPD();
         recovery_heap_.emplace(node.recovery_time, idx);
     }

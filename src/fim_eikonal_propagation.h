@@ -100,7 +100,7 @@ class FIMEikonalPropagation : public FrontPropagationSolver<CardiacTissue<APM, C
             float  window               = 20.0f;    ///< dt do FIM original (ms): largura da janela de relaxação.
             float  tau_s                = 0.0f;    ///< tau_s do original (ms): margem para efetivar um AT.
             float  epsilon              = 1e-5f;    ///< Tolerância de convergência do AT (ms).
-            float  di_threshold         = 0.0f;     ///< Limiar de DI adicional ao do modelo de APD (ms).
+            float  di_threshold         = 27.999847f;     ///< Limiar de DI adicional ao do modelo de APD (ms).
             float  default_di           = 1000.0f;  ///< DI inicial do ponto fixo (default_value do original).
             double fixed_point_tol      = 1e-5;     ///< tol do ponto fixo T = T0 + d/v(DI(T)).
             int    fixed_point_max_iter = 100;      ///< num_iter do original.

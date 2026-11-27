@@ -135,22 +135,24 @@ public:
         return true;
     };
 
-    bool ForceActivate(float new_ta)
+    bool ExtendAPD(float stim_time)
     {
-        float raw_di = new_ta - (this->ta + this->apd);
-        // Se di for negativo (célula ainda ativa), avalia a spline a partir de 0.0 (ou do início da curva)
-        float eval_di = std::max(0.0f, raw_di);
+        float prev_rt = this->ta + this->apd;
+        float raw_di  = stim_time - prev_rt;
+        float eval_di = raw_di;
 
-        float new_apd = restitution_curve->getValue(eval_di) * this->correction_factor;
-        if (new_apd <= 0.0f)
-            new_apd = this->apd; // Fallback caso a spline devolva <= 0 em eval_di = 0
+        float extra_apd = restitution_curve->getValue(eval_di) * this->correction_factor;
+        if (extra_apd <= 0.0f)
+            extra_apd = this->apd;
 
-        this->last_di = raw_di;
+        float new_rt  = std::max(prev_rt, stim_time + extra_apd);
+        float new_apd = new_rt - this->ta;
+
         this->delta_apd = std::fabs(new_apd - this->apd);
-        this->apd = new_apd;
-        this->ta = new_ta;
+        this->apd       = new_apd;
+        // não altera this->ta
         return true;
-    };
+    }
 
     /**
      * @brief Simple polynomial approximation of a Ventricular Cardiomyocyte Action Potential.
